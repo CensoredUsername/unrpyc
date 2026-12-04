@@ -499,7 +499,7 @@ def pickle_loads(buffer: bytes):
     return magic.loads(buffer, CLASS_FACTORY)
 
 
-def pickle_detect_python2(buffer: bytes):
+def pickle_detect_python2(buffer: bytes, max_bytes: int = 4096):
     # When objects get pickled in protocol 2, python 2 will
     # normally emit BINSTRING/SHORT_BINSTRING opcodes for any attribute
     # names / binary strings.
@@ -514,7 +514,16 @@ def pickle_detect_python2(buffer: bytes):
     # then attributes will use BINUNICODE instead (like py3)
     # Most ren'py AST classes do use __slots__ so that's a bit annoying
 
+    if len(buffer) >= 2 and buffer[0] == 0x80:
+        if buffer[1] < 2:
+            return True
+        elif buffer[1] > 2:
+            return False
+
     for opcode, arg, pos in pickletools.genops(buffer):
+        if max_bytes is not None and pos is not None and pos >= max_bytes:
+            break
+
         if opcode.code == "\x80":
             # from what I know ren'py for now always uses protocol 2,
             # but it might've been different in the past, and change in the future
