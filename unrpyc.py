@@ -36,11 +36,12 @@ from pathlib import Path
 
 try:
     # this script is often used in environments where multiprocessing is not available
-    # or broken. So test if it's available, and then actually use it by creating a Lock
-    # because it lazily loads its C-backend and that might be missing.
-    from multiprocessing import Lock, Pool, cpu_count, current_process, freeze_support
+    # or broken. Test that the C-backend and pool/synchronize submodules can be imported
+    # without allocating an OS Lock semaphore on every import.
+    from multiprocessing import Pool, cpu_count, freeze_support
     import _multiprocessing
-    Lock()
+    import multiprocessing.pool
+    import multiprocessing.synchronize
 
 except ImportError:
     traceback.print_exc(file=sys.stdout)
@@ -278,15 +279,14 @@ def worker_common(arg_tup):
     args, filename = arg_tup
     context = Context()
 
-    if args.translator:
-        args.translator = pickle_loads(args.translator)
+    translator = pickle_loads(args.translator) if args.translator else None
 
     try:
         decompile_rpyc(
             filename, context, overwrite=args.clobber, try_harder=args.try_harder,
             dump=args.dump, no_pyexpr=args.no_pyexpr, comparable=args.comparable,
             init_offset=args.init_offset, sl_custom_names=args.sl_custom_names,
-            translator=args.translator)
+            translator=translator)
 
     except Exception as e:
         context.set_error(e)
@@ -306,14 +306,21 @@ def run_workers(worker, common_args, private_args, parallelism):
     worker_args = ((common_args, x) for x in private_args)
 
     results = []
-    with Pool(parallelism) as pool:
-        for result in pool.imap(worker, worker_args, 1):
+
+    def consume(result_iter):
+        for result in result_iter:
             results.append(result)
 
             for line in result.log_contents:
                 print(line)
 
             print("")
+
+    if parallelism > 1:
+        with Pool(parallelism) as pool:
+            consume(pool.imap(worker, worker_args, 1))
+    else:
+        consume(map(worker, worker_args))
 
     return results
 
